@@ -2,6 +2,7 @@ import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 import { Loader2, ShieldCheck, KeyRound, ArrowRight } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
+import { COMPANY_INVITE_HANDOFF_KEY } from "@/lib/company-invite-signup";
 import { PrivacyShieldBanner } from "@/components/PrivacyShieldBanner";
 
 export const Route = createFileRoute("/join")({
@@ -13,8 +14,9 @@ function JoinPage() {
   const [token, setToken] = useState("");
   const [busy, setBusy] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [step, setStep] = useState<"input" | "confirm" | "redirect">("input");
+  const [step, setStep] = useState<"input" | "confirm">("input");
   const [companyName, setCompanyName] = useState("");
+  const [handoffId, setHandoffId] = useState("");
   const [companySlug, setCompanySlug] = useState("");
 
   async function handleValidateToken(e: React.FormEvent) {
@@ -28,16 +30,14 @@ function JoinPage() {
     setErrorMessage(null);
 
     try {
-      // Call validate_invite_token RPC — returns only company_name and company_slug
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const { data, error } = await (supabase.rpc as any)("validate_invite_token", {
+      const { data, error } = await supabase.rpc("prepare_company_invite_signup", {
         p_token: trimmed,
       });
 
       if (error) throw error;
 
       const row = Array.isArray(data) ? data[0] : data;
-      if (!row?.company_name || !row?.company_slug) {
+      if (!row?.company_name || !row?.company_slug || !row?.handoff_id) {
         // Generic error — same message whether token invalid, expired, revoked, or exhausted
         setErrorMessage(
           "❌ Invalid or expired invite token. Request a fresh invite from your organization administrator.",
@@ -46,11 +46,12 @@ function JoinPage() {
         return;
       }
 
+      setToken("");
+      setHandoffId(row.handoff_id);
       setCompanyName(row.company_name);
       setCompanySlug(row.company_slug);
       setStep("confirm");
-    } catch (err) {
-      console.error("Invite token validation failed:", err);
+    } catch {
       setErrorMessage(
         "❌ Invalid or expired invite token. Request a fresh invite from your organization administrator.",
       );
@@ -59,15 +60,18 @@ function JoinPage() {
     }
   }
 
-  async function handleContinueToSignup() {
-    // Redirect to company subdomain auth page with signup mode
-    // The token is passed via the URL so the signup flow can use it after account creation
-    const targetUrl = `https://${companySlug}.apexmissions.app/auth?mode=signup&invite=${encodeURIComponent(token.trim())}`;
-    window.location.href = targetUrl;
+  function handleContinueToSignup() {
+    try {
+      sessionStorage.setItem(COMPANY_INVITE_HANDOFF_KEY, handoffId);
+      void navigate({ to: "/auth", search: { mode: "signup", next: "/onboarding", enterprise: true } });
+    } catch {
+      setErrorMessage("Allow browser session storage to continue with Enterprise signup.");
+    }
   }
 
   function handleBack() {
     setStep("input");
+    setHandoffId("");
     setCompanyName("");
     setCompanySlug("");
     setErrorMessage(null);
@@ -168,6 +172,7 @@ function JoinPage() {
               </p>
             </div>
 
+            {errorMessage && <p role="alert">{errorMessage}</p>}
             <PrivacyShieldBanner />
 
             <div className="flex gap-3">

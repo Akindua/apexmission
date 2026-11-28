@@ -1,12 +1,11 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { Loader2, ShieldCheck, Sparkles, User } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { PrivacyShieldBanner } from "@/components/PrivacyShieldBanner";
 import { setStorageScope } from "@/lib/user-storage";
 import { TACTICAL_BRIEFING_SESSION_KEY } from "@/lib/synthetic-briefing";
-import { canUseTenantSubdomains, extractSubdomainSlug } from "@/lib/tenant-host";
-import { buildPlatformHandoffUrl, buildTenantHandoffUrl } from "@/lib/tenant-handoff";
+import { COMPANY_INVITE_HANDOFF_KEY, isCompanyInviteHandoff } from "@/lib/company-invite-signup";
 
 export const Route = createFileRoute("/onboarding")({
   validateSearch: (search: Record<string, unknown>) => ({
@@ -18,13 +17,31 @@ export const Route = createFileRoute("/onboarding")({
 
 function OnboardingPage() {
   const navigate = useNavigate();
-  const { invite } = Route.useSearch();
 
   const [busy, setBusy] = useState(false);
   const [switching, setSwitching] = useState(false);
   const [sessionChecked, setSessionChecked] = useState(false);
+  const [enterpriseSignup, setEnterpriseSignup] = useState(false);
   const [sessionEmail, setSessionEmail] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  async function redeemEnterpriseInvite() {
+    setBusy(true);
+    setErrorMessage(null);
+    try {
+      const { error } = await supabase.rpc("redeem_company_invite_signup");
+      if (error) throw error;
+
+      // Membership is already committed. Clearing the obsolete handoff is best effort.
+      await supabase.auth.updateUser({ data: { [COMPANY_INVITE_HANDOFF_KEY]: null } })
+        .catch(() => undefined);
+      await navigate({ to: "/app", replace: true });
+    } catch {
+      setErrorMessage("We couldn't join your workspace. Confirm your email and retry. If your invite expired, contact your workspace administrator.");
+    } finally {
+      setBusy(false);
+    }
+  }
 
   // Detect the account that is already signed in so the operator can either
   // configure it or deliberately disconnect and register another account.
@@ -38,6 +55,10 @@ function OnboardingPage() {
         const user = data.session?.user ?? null;
         setSessionEmail(user?.email ?? null);
         if (user) setStorageScope(user.id);
+        if (isCompanyInviteHandoff(user?.user_metadata?.[COMPANY_INVITE_HANDOFF_KEY])) {
+          setEnterpriseSignup(true);
+          if (user?.email_confirmed_at) void redeemEnterpriseInvite();
+        }
         setSessionChecked(true);
       })
       .catch(() => {
@@ -127,6 +148,25 @@ function OnboardingPage() {
       );
       setBusy(false);
     }
+  }
+
+  if (enterpriseSignup) {
+    return (
+      <div className="page-shell flex items-center justify-center px-6">
+        <div className="centered-glass-card max-w-md space-y-4 text-center">
+          <h1 className="font-display text-2xl font-bold">Join your Enterprise Workspace</h1>
+          {errorMessage && <p role="alert">{errorMessage}</p>}
+          <button
+            type="button"
+            className="btn-glass-primary w-full"
+            disabled={busy}
+            onClick={() => void redeemEnterpriseInvite()}
+          >
+            {busy ? "Joining workspace…" : "Complete Enterprise setup"}
+          </button>
+        </div>
+      </div>
+    );
   }
 
   return (
@@ -268,7 +308,7 @@ function OnboardingPage() {
           <button
             type="button"
             onClick={handlePersonalAccount}
-            disabled={busy}
+            disabled={busy || !sessionChecked}
             className="btn-glass-primary w-full h-11 mt-4"
           >
             {busy ? (
