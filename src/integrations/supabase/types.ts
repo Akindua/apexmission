@@ -205,6 +205,14 @@ export type Database = {
       [_ in never]: never;
     };
     Functions: {
+      prepare_company_invite_signup: {
+        Args: { p_token: string }
+        Returns: { company_name: string; company_slug: string; handoff_id: string }[]
+      }
+      redeem_company_invite_signup: {
+        Args: Record<PropertyKey, never>
+        Returns: string
+      }
       accept_company_invite: {
         Args: {
           p_invite_token: string;

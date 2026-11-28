@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { TurnstileWidget, type TurnstileHandle } from "@/components/TurnstileWidget";
 import { supabase } from "@/integrations/supabase/client";
+import { COMPANY_INVITE_HANDOFF_KEY, isCompanyInviteHandoff } from "@/lib/company-invite-signup";
 import { setStorageScope } from "@/lib/user-storage";
 import { TACTICAL_BRIEFING_SESSION_KEY } from "@/lib/synthetic-briefing";
 import { recordAuthRedirect } from "@/lib/auth-error-screen";
@@ -18,7 +19,11 @@ import {
 } from "lucide-react";
 
 type AuthMode = "signin" | "signup";
-type AuthSearch = { mode?: AuthMode | undefined; next?: string | undefined };
+type AuthSearch = {
+  mode?: AuthMode | undefined;
+  next?: string | undefined;
+  enterprise?: boolean | undefined;
+};
 
 /**
  * Cloudflare Turnstile bot protection. Renders only when this public key is
@@ -106,13 +111,14 @@ export const Route = createFileRoute("/auth")({
         ? (search["mode"] as AuthMode)
         : undefined,
     next: sanitizeNext(search["next"]),
+    enterprise: search["enterprise"] === true || undefined,
   }),
   component: AuthConsolePage,
 });
 
 function AuthConsolePage() {
   const navigate = useNavigate();
-  const { mode, next } = Route.useSearch();
+  const { mode, next, enterprise } = Route.useSearch();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [isSignUp, setIsSignUp] = useState(mode === "signup");
@@ -285,6 +291,12 @@ function AuthConsolePage() {
         redirectUrl.searchParams.set("email", email.trim());
         redirectUrl.searchParams.set("next", onboardingDestination);
 
+        const handoff = enterprise ? sessionStorage.getItem(COMPANY_INVITE_HANDOFF_KEY) : null;
+        if (enterprise && !isCompanyInviteHandoff(handoff)) {
+          setErrorMessage("Return to Enterprise Access and validate your invite again.");
+          return;
+        }
+
         const { data, error } = await supabase.auth.signUp({
           email: email.trim(),
           password: password.trim(),
@@ -293,6 +305,7 @@ function AuthConsolePage() {
             ...(TURNSTILE_SITE_KEY && turnstileToken ? { captchaToken: turnstileToken } : {}),
             data: {
               full_name: fullName.trim(),
+              ...(handoff ? { [COMPANY_INVITE_HANDOFF_KEY]: handoff } : {}),
             },
           },
         });
@@ -352,6 +365,8 @@ function AuthConsolePage() {
           setBusy(false);
           return;
         }
+
+        if (handoff) sessionStorage.removeItem(COMPANY_INVITE_HANDOFF_KEY);
 
         if (data.session?.user) {
           // Email confirmation is disabled on this project: the new account is
